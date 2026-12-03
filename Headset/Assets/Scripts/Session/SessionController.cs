@@ -12,6 +12,7 @@ public class SessionController : MonoBehaviour
     public GameObject cameraPreview;
     public GameObject cameraStatus;
     public TextMeshProUGUI toggleButtonText;
+    public SensorCapture sensorCapture;
 
     private bool guidanceActive = false;
 
@@ -47,6 +48,9 @@ public class SessionController : MonoBehaviour
         cameraStatus.SetActive(true);
 
         toggleButtonText.text = "Stop Camera";
+
+        if(sensorCapture != null)
+            sensorCapture.StartCapture();
     }
     // Set guidance state to false
     // Hide camera preview panel while displaying the standby panel
@@ -60,6 +64,9 @@ public class SessionController : MonoBehaviour
         cameraStatus.SetActive(false);
 
         toggleButtonText.text = "Start Camera";
+
+        if(sensorCapture != null)
+            sensorCapture.StopCapture();
     }
 
     // Return private variable
