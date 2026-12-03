@@ -26,6 +26,10 @@ public class HeadsetSync : MonoBehaviour
     private bool isConnected = false;
     private string connectionStatus = "Backend: Not connected";
 
+    // Where the device token is saved on the headset
+    // Pairing survives app restart
+    private const string TokenKey = "HaloVision.DeviceToken";
+
     // Display backend and pairing status in the headset
     public TextMeshProUGUI connectionStatusText;
 
@@ -58,12 +62,25 @@ public class HeadsetSync : MonoBehaviour
         // Check backend availability through health check
         yield return StartCoroutine(CheckServerHealth());
 
-        //Temporary prototype behaviour:
-        // Automatically pair using code entered in the inspector.
-        if (isConnected && !string.IsNullOrEmpty(pairingCode))
-        { 
+        // Reuse the token from previous pairing
+        string savedToken = PlayerPrefs.GetString(TokenKey, "");
+
+        if (!string.IsNullOrEmpty(savedToken))
+        {
+            deviceToken = savedToken;
+            isPaired = true;
+            connectionStatus = "Pairing: Using saved pairing";
+            UpdateStatusDisplay();
+
+            StartCoroutine(PollGuidanceState());
+        }
+
+        //Temp Initial code pairing
+        else if(isConnected && !string.IsNullOrEmpty(pairingCode))
+        {
             yield return StartCoroutine(SendPairingRequest());
         }
+
     }
     
     // Backend Connections -----------------------------------------------------------------------------------------------------------
@@ -133,6 +150,11 @@ public class HeadsetSync : MonoBehaviour
                 if(response != null && !string.IsNullOrEmpty(response.token))
                 {
                     deviceToken = response.token;
+
+                    // Save code for future launches
+                    PlayerPrefs.SetString(TokenKey, deviceToken);
+                    PlayerPrefs.Save();
+
                     isPaired = true;
 
                     connectionStatus = "Pairing: Successful!";
@@ -228,10 +250,25 @@ public class HeadsetSync : MonoBehaviour
                         }
                     }
                 }
+                else if(request.responseCode == 401)
+                {
+                    ForgetPairing();
+                    connectionStatus = "Pairing: Saved pairing rejected, new code needed";
+                    UpdateStatusDisplay();
+                    yield break;
+                }
             }
             // Wait two seconds before checking again
             yield return new WaitForSeconds(2f);
         }
+    }
+
+    public void ForgetPairing()
+    {
+        PlayerPrefs.DeleteKey(TokenKey);
+        PlayerPrefs.Save();
+        deviceToken = "";
+        isPaired = false;
     }
 
 

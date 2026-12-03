@@ -562,7 +562,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   serverUrl: https://halo-vision-companion-demo-hrc2fkdqhnb3habf.westus3-01.azurewebsites.net
-  pairingCode: 4FBTLX
+  pairingCode: PLTKKR
   connectionStatusText: {fileID: 1891703046}
   sessionController: {fileID: 1277402436}
 --- !u!4 &652958729
