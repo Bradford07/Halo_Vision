@@ -2,6 +2,7 @@
 // Syncronize the headset with the backend for the guide app in order to control
 // displays on the headset remotely. Handles the network and requests to backend.
 
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -20,6 +21,10 @@ public class HeadsetSync : MonoBehaviour
     [SerializeField]
     private string pairingCode = "";
 
+    // How often to check whether the guide app saved a newer profile.
+    [SerializeField]
+    private float profilePollIntervalSeconds = 15f;
+
     // Connection states
     private bool isPaired = false;
     private string deviceToken = "";
@@ -31,6 +36,11 @@ public class HeadsetSync : MonoBehaviour
 
     //Control the standby and camera preview panels
     public SessionController sessionController;
+
+    // Latest profile downloaded for this headset. Other headset components can
+    // read it or subscribe to ProfileUpdated to apply its settings.
+    public HeadsetAthleteProfile CurrentProfile { get; private set; }
+    public event Action<HeadsetAthleteProfile> ProfileUpdated;
 
     // Public Accessors ----------------------------------------------------------------------------------------------------------
     public string GetConnectionStatus()
@@ -135,10 +145,20 @@ public class HeadsetSync : MonoBehaviour
                     deviceToken = response.token;
                     isPaired = true;
 
-                    connectionStatus = "Pairing: Successful!";
-                    
-                    // Start checking Azure for guidance commands
-                    StartCoroutine(PollGuidanceState());
+                    connectionStatus = "Pairing successful. Syncing athlete profile...";
+                    UpdateStatusDisplay();
+
+                    // Download the saved guide profile as soon as pairing succeeds.
+                    yield return StartCoroutine(SyncProfileFromServer());
+
+                    if (isPaired)
+                    {
+                        // Keep the headset current if the guide changes the profile later.
+                        StartCoroutine(PollProfileChanges());
+
+                        // Start checking Azure for guidance commands.
+                        StartCoroutine(PollGuidanceState());
+                    }
                 }
                 else
                 {
@@ -152,6 +172,98 @@ public class HeadsetSync : MonoBehaviour
             }
 
             UpdateStatusDisplay();
+        }
+    }
+
+    // Download the profile assigned to this paired headset.
+    private IEnumerator SyncProfileFromServer()
+    {
+        if (!isPaired || string.IsNullOrWhiteSpace(deviceToken))
+        {
+            yield break;
+        }
+
+        string url = serverUrl.TrimEnd('/') + "/api/profile";
+        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        {
+            request.SetRequestHeader("Authorization", "Bearer " + deviceToken);
+            request.timeout = 20;
+
+            yield return request.SendWebRequest();
+
+            if (request.result != UnityWebRequest.Result.Success)
+            {
+                if (request.responseCode == 401 || request.responseCode == 403)
+                {
+                    isPaired = false;
+                    deviceToken = "";
+                    connectionStatus = "Profile sync: pairing expired. Pair the headset again.";
+                }
+                else if (request.responseCode == 404)
+                {
+                    connectionStatus = "Profile sync: no saved athlete profile was found.";
+                }
+                else
+                {
+                    connectionStatus = "Profile sync failed (" + request.responseCode + "): " + request.error;
+                }
+
+                UpdateStatusDisplay();
+                yield break;
+            }
+
+            HeadsetAthleteProfile downloadedProfile = null;
+            bool invalidResponse = false;
+            try
+            {
+                downloadedProfile = JsonUtility.FromJson<HeadsetAthleteProfile>(
+                    request.downloadHandler.text);
+            }
+            catch (Exception)
+            {
+                invalidResponse = true;
+            }
+
+            if (invalidResponse)
+            {
+                connectionStatus = "Profile sync failed: invalid server response";
+                UpdateStatusDisplay();
+                yield break;
+            }
+
+            if (downloadedProfile == null || downloadedProfile.profileID <= 0 ||
+                downloadedProfile.version <= 0)
+            {
+                connectionStatus = "Profile sync failed: profile data was incomplete";
+                UpdateStatusDisplay();
+                yield break;
+            }
+
+            // The server increments Version when the guide saves. Ignore an older
+            // response so an in-flight request cannot replace a newer local copy.
+            if (CurrentProfile == null || downloadedProfile.version > CurrentProfile.version)
+            {
+                CurrentProfile = downloadedProfile;
+                ProfileUpdated?.Invoke(CurrentProfile);
+            }
+
+            connectionStatus = "Profile synced: " + CurrentProfile.name +
+                " (version " + CurrentProfile.version + ")";
+            UpdateStatusDisplay();
+        }
+    }
+
+    // Recheck periodically so changes saved in the guide app reach a paired headset.
+    private IEnumerator PollProfileChanges()
+    {
+        while (isPaired && !string.IsNullOrEmpty(deviceToken))
+        {
+            yield return new WaitForSeconds(Mathf.Max(5f, profilePollIntervalSeconds));
+
+            if (isPaired && !string.IsNullOrEmpty(deviceToken))
+            {
+                yield return StartCoroutine(SyncProfileFromServer());
+            }
         }
     }
 
@@ -267,4 +379,29 @@ public class PairingClaimResponse
 public class GuidanceResponse
 {
     public bool active;
+}
+
+// Unity's JsonUtility reads public fields. The API returns camel-case JSON and
+// enum names as strings, so keep enum values as strings in this transfer model.
+[System.Serializable]
+public class HeadsetAthleteProfile
+{
+    public int profileID;
+    public string name;
+    public string visionLossType;
+    public string severity;
+    public string affectedEye;
+    public float height;
+    public string skillLevel;
+    public string surfaceMode;
+    public string cueMode;
+    public string overlayColor;
+    public string colorPalette;
+    public float brightness;
+    public float contrast;
+    public bool audioOn;
+    public float audioVolume;
+    public string notes;
+    public int version;
+    public string updatedAt;
 }
