@@ -5,6 +5,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 using UnityEngine.Networking;
 using TMPro;
 
@@ -36,6 +37,15 @@ public class HeadsetSync : MonoBehaviour
     //Control the standby and camera preview panels
     public SessionController sessionController;
 
+    // the mask color chosen on the app
+    public RawImage maskDisplay;
+
+    // Previous overlay color saved for when offline
+    private const string ColorKey = "HaloVision.OverlayColor";
+
+    // Only re-apply the profile after something is changed
+    private int lastProfileVersion = -1;
+
     // Public Accessors ----------------------------------------------------------------------------------------------------------
     public string GetConnectionStatus()
     {
@@ -50,6 +60,9 @@ public class HeadsetSync : MonoBehaviour
     // Initializations -----------------------------------------------------------------------------------------------------------
     void Start()
     {
+        //Use the last received color
+        ApplyOverlayColor(PlayerPrefs.GetString(ColorKey, ""));
+
         // Display initial status 
         UpdateStatusDisplay();
 
@@ -219,6 +232,8 @@ public class HeadsetSync : MonoBehaviour
     // Guidance State Synchronization ------------------------------------------------------------------------------------------------------
     private IEnumerator PollGuidanceState()
     {
+        int pollCount = 0;
+
         // Continue polling while the headset is paired and has a valid device token
         while(isPaired && !string.IsNullOrEmpty(deviceToken))
         {
@@ -258,9 +273,57 @@ public class HeadsetSync : MonoBehaviour
                     yield break;
                 }
             }
+            // Check for profile changes every other poll.
+            if(pollCount % 2 == 0)
+                yield return StartCoroutine(FetchProfile());
+            pollCount++;
+
             // Wait two seconds before checking again
             yield return new WaitForSeconds(2f);
         }
+    }
+
+    private IEnumerator FetchProfile()
+    {
+        string url = serverUrl.TrimEnd('/') + "/api/profile";
+
+        using (UnityWebRequest request = UnityWebRequest.Get(url))
+        {
+            request.SetRequestHeader("Authorization", "Bearer " + deviceToken);
+            request.timeout = 10;
+
+            yield return request.SendWebRequest();
+
+            if(request.result != UnityWebRequest.Result.Success)
+                yield break;
+
+            ProfileResponse profile = JsonUtility.FromJson<ProfileResponse>(request.downloadHandler.text);
+
+            // Break if there was no update
+            if(profile == null || profile.version == lastProfileVersion)
+                yield break;
+
+            if (ApplyOverlayColor(profile.overlayColor))
+            {
+                PlayerPrefs.SetString(ColorKey, profile.overlayColor);
+                PlayerPrefs.Save();
+            }
+        }
+    }
+
+    // Turn a hex color into the masks color
+    private bool ApplyOverlayColor(string hex)
+    {
+        if(maskDisplay == null || string.IsNullOrEmpty(hex))
+            return false;
+
+        if(!ColorUtility.TryParseHtmlString(hex, out Color color))
+            return false;
+
+        // Keep the mask transparency, only change color
+        color.a = maskDisplay.color.a;
+        maskDisplay.color = color;
+        return true;
     }
 
     public void ForgetPairing()
@@ -304,4 +367,13 @@ public class PairingClaimResponse
 public class GuidanceResponse
 {
     public bool active;
+}
+
+// The parts of the athlete profile the headset uses (returned by GET /api/profile)
+// JsonUtility ignores the other fields in the response
+[System.Serializable]
+public class ProfileResponse
+{
+    public string overlayColor;
+    public int version;
 }

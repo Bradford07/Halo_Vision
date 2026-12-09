@@ -14,6 +14,9 @@ public class SessionController : MonoBehaviour
     public TextMeshProUGUI toggleButtonText;
     public SensorCapture sensorCapture;
 
+    [SerializeField]
+    private bool showCameraStatus = false;
+
     private bool guidanceActive = false;
 
     // Start is called before the first frame update
@@ -45,7 +48,7 @@ public class SessionController : MonoBehaviour
 
         standbyPanel.SetActive(false);
         cameraPreview.SetActive(true);
-        cameraStatus.SetActive(true);
+        cameraStatus.SetActive(showCameraStatus);
 
         toggleButtonText.text = "Stop Camera";
 
