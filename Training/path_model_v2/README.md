@@ -1,57 +1,81 @@
 # Path model v2
 
-The trained path segmentation model for the headset, and the notebooks that train it.
+This folder has the path segmentation model I trained for the headset and the two notebooks I used to train it.
 
-**Putting the model on the HoloLens? Read [HOLOLENS_SETUP.md](HOLOLENS_SETUP.md).** That needs only the `models/` folder and Unity, not Python.
+## Files
 
-## What's here
+- `models/mvp_path_minimal_v2.onnx` - the model to use in Unity
+- `models/mvp_path_minimal_v2_explicit_pads.onnx` - same model, backup in case Barracuda has trouble importing the first one
+- `HaloVision_SANPO_Prep.ipynb` - downloads and prepares the SANPO data
+- `HaloVision_Segmentation_v2.ipynb` - trains v2 and exports it
+- `halo_data.py`, `requirements.txt` - used by the notebooks
 
-| File | What it is |
-|---|---|
-| `models/mvp_path_minimal_v2.onnx` | **The model for Unity.** Input `image` 1 × 3 × 144 × 256; output `path_probability` 1 × 1 × 18 × 32. Opset 9, for Barracuda 3.0.2. |
-| `models/mvp_path_minimal_v2_explicit_pads.onnx` | The same model with separate `Pad` layers. A fallback in case Barracuda mishandles the first file. |
-| `HOLOLENS_SETUP.md` | Step-by-step guide to loading the model in Unity and deploying it. |
-| `HaloVision_SANPO_Prep.ipynb` | Downloads and prepares the SANPO eye-level walking frames (training step 1). |
-| `HaloVision_Segmentation_v2.ipynb` | Trains v2 from v1, compares them, and exports the ONNX files (training step 2). |
-| `halo_data.py` | Dataset code shared by the notebook's loading workers. |
-| `requirements.txt` | Pinned Python packages. |
+## What I did in the notebooks
 
-v2 continues training v1 (MobileNetV3-Small minimal backbone with an LR-ASPP head) on a 50/50 mix of ADE20K and SANPO's hand-labeled eye-level frames. Road, curbs and stairs are always "not path". Training checkpoints (`.pt`) are kept in the team Drive (`HaloVision_CS425/checkpoints`), not in Git.
+v1 was trained only on ADE20K, which is mostly regular photos. It did fine on indoor floors but missed most outdoor paths from eye level, which is what the HoloLens camera actually sees. So for v2 I kept training v1 on eye-level walking video.
 
-## Datasets (not in the repo)
+**HaloVision_SANPO_Prep.ipynb**
 
-The training data isn't stored in Git: both datasets are public and add up to gigabytes. You only need them to retrain.
+SANPO is a Google Research dataset of people walking around cities and parks with cameras on. I only used the head camera, since it's closest to the HoloLens view, and only the frames that people labeled by hand (6,823 frames from 91 walks). The notebook downloads each frame and its label, shrinks them to 512x288, and saves them to `data/sanpo_head/`. I kept SANPO's own train/test split, which is by walk, so the same walk never shows up in both training and testing.
 
-| Dataset | What it's used for | How to get it |
-|---|---|---|
-| **ADE20K** (MIT CSAIL scene parsing, `ADEChallengeData2016`) | Ordinary photos, mostly indoor floors and outdoor scenes | Download `ADEChallengeData2016.zip` (about 0.9 GB) from MIT: http://data.csail.mit.edu/places/ADEchallenge/ADEChallengeData2016.zip. Put it, still zipped, in `downloads\`. The training notebook unzips it. |
-| **SANPO** (Google Research, 2023; eye-level walking video) | The headset's point of view | Nothing to download by hand: `HaloVision_SANPO_Prep.ipynb` fetches the hand-labeled head-camera frames from Google's public bucket and saves small copies in `data\sanpo_head\`. |
+**HaloVision_Segmentation_v2.ipynb**
 
-Retraining also needs v1's starting weights, `path_small_minimal_best.pt` and `mvp_path_minimal.onnx`, which are in the team Drive (`HaloVision_CS425/checkpoints`). Put them in `checkpoints\`.
+- Labels: path is floor, rug, sidewalk, path and dirt track in ADE20K, and sidewalk, paved trail and other walkable ground in SANPO. Road, curbs and stairs are always not path, so the model never learns that road is safe. Earth and crosswalks are ignored since they could go either way.
+- Training: starts from v1's weights and trains 10 epochs on a 50/50 mix of ADE20K and SANPO. 8 SANPO training walks are held out for validation, and it keeps the epoch with the best average IoU on both validation sets so it doesn't forget indoor floors.
+- Results: compares v1 and v2 on the SANPO test walks. On one frame from each of 15 test walks, path IoU went from 0.20 (v1) to 0.76 (v2), with about 1.5% of non-path ground tinted.
+- Export: exports to ONNX opset 9 (what Barracuda needs) and checks that the ONNX file gives the same output as PyTorch.
 
-## Retraining (only if you need a new model)
+The model takes a 256x144 RGB image (values 0-1) named `image` and outputs `path_probability`, an 18x32 grid of path probabilities.
 
-Windows PC with an NVIDIA GPU, VS Code, and about 8 GB free. Clone the repo somewhere outside OneDrive.
+The datasets aren't in the repo since they're public. To run the notebooks yourself you need ADE20K (http://data.csail.mit.edu/places/ADEchallenge/ADEChallengeData2016.zip, put it in `downloads/`), v1's `path_small_minimal_best.pt` and `mvp_path_minimal.onnx` from the team Drive (put them in `checkpoints/`), and Python 3.12 with `requirements.txt` plus PyTorch 2.9.1. The prep notebook downloads SANPO on its own.
 
-1. Install Python 3.12 (`winget install Python.Python.3.12`) and the VS Code **Python** and **Jupyter** extensions. Run `nvidia-smi` and check that its CUDA Version is 12.8 or higher.
-2. Open this folder (`Training/path_model_v2`) in VS Code, then in **Terminal › New Terminal**:
-   ```powershell
-   py -3.12 -m venv .venv
-   .venv\Scripts\python -m pip install --upgrade pip
-   .venv\Scripts\python -m pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
-   .venv\Scripts\python -m pip install -r requirements.txt
-   ```
-3. Get the files listed under Datasets: `ADEChallengeData2016.zip` into `downloads\`, and v1's two files into `checkpoints\`.
-4. Open each notebook, select the **.venv** kernel, and click **Run All**: first `HaloVision_SANPO_Prep.ipynb` (about 35 minutes of downloading), then `HaloVision_Segmentation_v2.ipynb`.
+## Switching models on the headset
 
-`data/`, `downloads/`, `checkpoints/` and `.venv/` are ignored by Git. New ONNX files are written to `checkpoints/`. To update the model, copy them into `models/`.
+The model `PathSegmenter` runs is set in the scene, so you can switch between models without changing code (after the one-time change below).
 
-| Problem | Fix |
-|---|---|
-| "CPU-only build" | Rerun the torch line with `--force-reinstall`. |
-| "no kernel image is available" | Older GPU: reinstall torch with `cu126` in place of `cu128`. |
-| "The paging file is too small" or a worker crash | Lower `NUM_WORKERS` in the v2 settings to 2 (or 0). |
-| "not a virtual environment" | Select the `.venv` kernel. |
-| ADE20K file count is wrong | Run the notebook again (it redoes an unfinished unzip). If it's still wrong, download the zip again. |
+1. Copy `models/mvp_path_minimal_v2.onnx` into `Headset/Assets/Models/`. Click it in Unity and check the Inspector doesn't list any unsupported layers.
+2. Open `Headset/Assets/Scenes/HelloWorld.unity`, select the object with the Path Segmenter component, and drag the model into **Model Asset**.
+3. To go back to the old test model, drag `path_segmenter.onnx` back into **Model Asset**.
+4. Build and deploy like normal (UWP, ARM64, Release).
 
-SANPO (Google Research, 2023) is released under a Creative Commons 4.0 license. ADE20K is from MIT CSAIL.
+`PathSegmenter` reads the input size from the model, so that part works for any model. The output size is the one thing that needs a fix: right now it makes the mask texture the same size as the input, but v2 outputs an 18x32 grid. This only needs to be done once, and it still works with the old model:
+
+In `Start()`, delete the block that creates `maskTexture` and sets `maskDisplay.texture`. In `RunModel()`, change the end to:
+
+```csharp
+Tensor output = worker.PeekOutput();
+EnsureMaskTexture(output.width, output.height);
+output.ToRenderTexture(maskTexture);
+MaskVersion++;
+```
+
+And add:
+
+```csharp
+// Size the mask to the model's output. Bilinear filtering stretches the 32x18 grid over the view.
+private void EnsureMaskTexture(int width, int height)
+{
+    if(maskTexture != null && maskTexture.width == width && maskTexture.height == height)
+        return;
+
+    if(maskTexture != null)
+    {
+        maskTexture.Release();
+        Destroy(maskTexture);
+    }
+
+    maskTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+    maskTexture.enableRandomWrite = true;
+    maskTexture.filterMode = FilterMode.Bilinear;
+    maskTexture.wrapMode = TextureWrapMode.Clamp;
+    maskTexture.Create();
+
+    if(maskDisplay != null)
+        maskDisplay.texture = maskTexture;
+}
+```
+
+Notes:
+- If the import fails or the mask looks wrong, try `mvp_path_minimal_v2_explicit_pads.onnx` instead.
+- Tint where the probability is above 0.5. Raising it to 0.6 tints less road by mistake but misses a bit more path.
+- In the Editor, `SensorCapture` uses the PC webcam, so you can test there before deploying.
