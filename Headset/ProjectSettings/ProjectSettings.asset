@@ -142,10 +142,7 @@ PlayerSettings:
   visionOSBundleVersion: 1.0
   tvOSBundleVersion: 1.0
   bundleVersion: 0.1
-  preloadedAssets:
-  - {fileID: 6871201195346138795, guid: 5ac69604f54891b4ab073ddc22092245, type: 2}
-  - {fileID: 11400000, guid: eb4206fed177b554a93ed5855b4581d7, type: 2}
-  - {fileID: 8467064629883116066, guid: 28579216bd4101541a00eb0613eedfc7, type: 2}
+  preloadedAssets: []
   metroInputSource: 0
   wsaTransparentSwapchain: 0
   m_HolographicPauseOnTrackingLoss: 1
@@ -712,7 +709,7 @@ PlayerSettings:
   syncCapabilities: 0
   platformCapabilities:
     WindowsStoreApps:
-      GazeInput: True
+      GazeInput: False
       InternetClient: True
       WebCam: True
   metroTargetDeviceFamilies: {}

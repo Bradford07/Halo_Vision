@@ -74,14 +74,14 @@ public class PathSegmenter : MonoBehaviour
 
         inputMaterial = new Material(inputShader);
 
-        // The wrapper's output is the same size as its input.
-        // Linear, so values written by Barracuda aren't converted when read.
-        maskTexture = new RenderTexture(inputWidth, inputHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-        maskTexture.enableRandomWrite = true;
-        maskTexture.Create();
+        // // The wrapper's output is the same size as its input.
+        // // Linear, so values written by Barracuda aren't converted when read.
+        // maskTexture = new RenderTexture(inputWidth, inputHeight, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+        // maskTexture.enableRandomWrite = true;
+        // maskTexture.Create();
 
-        if(maskDisplay != null)
-            maskDisplay.texture = maskTexture;
+        // if(maskDisplay != null)
+        //     maskDisplay.texture = maskTexture;
 
         Debug.Log("PathSegmenter: model loaded, input " + inputWidth + "x" + inputHeight + ", backend " + backend);
     }
@@ -119,10 +119,34 @@ public class PathSegmenter : MonoBehaviour
 
         // Copy the output into the mask texture, staying on the GPU (no waiting)
         Tensor output = worker.PeekOutput();
+        EnsureMaskTexture(output.width, output.height);
         output.ToRenderTexture(maskTexture);
         MaskVersion++;
     }
 
+    // Make the mask texture the size of the model's output (32x18 for v2).
+    // Bilinear filtering stretches it smoothly over the camera view, the same way the model was scored in training.
+    private void EnsureMaskTexture(int width, int height)
+    {
+        if(maskTexture != null && maskTexture.width == width && maskTexture.height == height)
+            return;
+
+        if(maskTexture != null)
+        {
+            maskTexture.Release();
+            Destroy(maskTexture);
+        }
+
+        // Linear, so values written by Barracuda aren't converted when read
+        maskTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+        maskTexture.enableRandomWrite = true;
+        maskTexture.filterMode = FilterMode.Bilinear;
+        maskTexture.wrapMode = TextureWrapMode.Clamp;
+        maskTexture.Create();
+
+        if(maskDisplay != null)
+            maskDisplay.texture = maskTexture;
+    }
 
     void OnDestroy()
     {
