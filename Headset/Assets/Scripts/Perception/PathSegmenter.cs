@@ -89,6 +89,10 @@ public class PathSegmenter : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        // On the next guidance session, wait for a new mask before showing it.
+        if(maskDisplay != null && !maskDisplay.gameObject.activeInHierarchy)
+            maskDisplay.enabled = false;
+
         Texture frame = sensorCapture.LatestFrame;
         int version = sensorCapture.FrameVersion;
 
@@ -121,6 +125,8 @@ public class PathSegmenter : MonoBehaviour
         Tensor output = worker.PeekOutput();
         output.ToRenderTexture(maskTexture);
         MaskVersion++;
+        if(maskDisplay != null)
+            maskDisplay.enabled = maskDisplay.gameObject.activeInHierarchy;
     }
 
 
