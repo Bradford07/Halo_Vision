@@ -565,6 +565,7 @@ MonoBehaviour:
   pairingCode: 3KKLBC
   connectionStatusText: {fileID: 1891703046}
   sessionController: {fileID: 1277402436}
+  maskDisplay: {fileID: 2096625143}
 --- !u!4 &652958729
 Transform:
   m_ObjectHideFlags: 0
@@ -616,7 +617,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 0, y: -160}
+  m_AnchoredPosition: {x: 0, y: -253}
   m_SizeDelta: {x: 160, y: 30}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &678976486
@@ -1015,6 +1016,7 @@ MonoBehaviour:
   cameraStatus: {fileID: 1271539133}
   toggleButtonText: {fileID: 1033844891}
   sensorCapture: {fileID: 511149019}
+  showCameraStatus: 0
 --- !u!4 &1277402437
 Transform:
   m_ObjectHideFlags: 0
@@ -1566,7 +1568,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Material: {fileID: 0}
-  m_Color: {r: 0, g: 0.62043023, b: 1, a: 1}
+  m_Color: {r: 0.24247056, g: 0.90257066, b: 0.9245283, a: 1}
   m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1

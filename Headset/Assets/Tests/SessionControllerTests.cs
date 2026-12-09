@@ -33,7 +33,7 @@ public class SessionControllerTests
         Assert.IsTrue(controller.IsGuidanceActive());
         Assert.IsFalse(standby.activeSelf);
         Assert.IsTrue(preview.activeSelf);
-        Assert.IsTrue(status.activeSelf);
+        Assert.IsFalse(status.activeSelf);
         Assert.AreEqual("Stop Camera", buttonText.text);
 
         // Clean up test objects
@@ -104,7 +104,7 @@ public class SessionControllerTests
         Assert.IsTrue(controller.IsGuidanceActive());
         Assert.IsFalse(standby.activeSelf);
         Assert.IsTrue(preview.activeSelf);
-        Assert.IsTrue(status.activeSelf);
+        Assert.IsFalse(status.activeSelf);
         Assert.AreEqual("Stop Camera", buttonText.text);
 
         // Second toggle: Return to standby
