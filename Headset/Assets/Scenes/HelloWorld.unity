@@ -370,7 +370,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   sensorCapture: {fileID: 511149019}
-  modelAsset: {fileID: 5022602860645237092, guid: 2d3bf35f3d6dc4f4bb9f262974bb0d06, type: 3}
+  modelAsset: {fileID: 5022602860645237092, guid: 5ca446da562edab458b5079d5f3db334, type: 3}
   inputShader: {fileID: 4800000, guid: de2684052aae7bd41ba18b91ac170a04, type: 3}
   backend: 256
   runEveryNFrames: 1
@@ -562,7 +562,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   serverUrl: https://halo-vision-companion-demo-hrc2fkdqhnb3habf.westus3-01.azurewebsites.net
-  pairingCode: PLTKKR
+  pairingCode: 3KKLBC
   connectionStatusText: {fileID: 1891703046}
   sessionController: {fileID: 1277402436}
 --- !u!4 &652958729
