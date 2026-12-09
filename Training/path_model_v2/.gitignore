@@ -1,0 +1,8 @@
+# Made locally by the notebooks; too big for Git
+.venv/
+data/
+downloads/
+checkpoints/
+*.pt
+__pycache__/
+.ipynb_checkpoints/
