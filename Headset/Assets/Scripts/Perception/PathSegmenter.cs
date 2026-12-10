@@ -26,6 +26,8 @@ public class PathSegmenter : MonoBehaviour
 
     [SerializeField]
     private RawImage maskDisplay;
+    [SerializeField]
+    private SpatialMaskRenderer spatialMask;
     private Model runtimeModel;
     private IWorker worker;
 
@@ -56,6 +58,14 @@ public class PathSegmenter : MonoBehaviour
             Debug.LogError("PathSegmenter: assign model, sensorCapture, and Shader");
             enabled = false;
             return;
+        }
+
+        if (spatialMask != null && spatialMask.UseSpatialMask)
+        {
+            if (maskDisplay != null)
+                maskDisplay.enabled = false;
+            if (sensorCapture.cameraPreview != null)
+                sensorCapture.cameraPreview.enabled = false;
         }
 
         // Convert imported assest into model Barracuda can run
@@ -89,6 +99,16 @@ public class PathSegmenter : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
+        if (worker == null)
+            return;
+
+        if (!sensorCapture.IsCaptureRequested)
+        {
+            lastFrameVersion = sensorCapture.FrameVersion;
+            spatialMask?.Hide();
+            return;
+        }
+
         Texture frame = sensorCapture.LatestFrame;
         int version = sensorCapture.FrameVersion;
 
@@ -104,6 +124,13 @@ public class PathSegmenter : MonoBehaviour
             return;
 
         RunModel(frame);
+        if (spatialMask != null && spatialMask.UseSpatialMask)
+        {
+            if (sensorCapture.TryGetFrameGeometry(out var geometry) && geometry.FrameVersion == version)
+                spatialMask.Present(maskTexture, geometry);
+            else
+                spatialMask.Hide();
+        }
     }
 
     private void RunModel(Texture frame)

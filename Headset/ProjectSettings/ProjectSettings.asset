@@ -711,6 +711,7 @@ PlayerSettings:
     WindowsStoreApps:
       GazeInput: False
       InternetClient: True
+      SpatialPerception: True
       WebCam: True
   metroTargetDeviceFamilies: {}
   metroFTAName: 

@@ -12,10 +12,14 @@ using System.Runtime.Serialization;
 // Enable live camera APIs
 // Anything inside #if ENABLE_WIND_SUPPORT will not run outside the headset as it requires Microsoft's UWP 
 #if ENABLE_WINMD_SUPPORT
+using Microsoft.MixedReality.OpenXR;
+using UnityEngine.XR;
 using Windows.Media.Capture;
 using Windows.Media.Capture.Frames;
+using Windows.Media.Devices.Core;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
+using Windows.Perception.Spatial;
 using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Media.MediaProperties;
@@ -38,9 +42,60 @@ public class SensorCapture : MonoBehaviour
     [SerializeField]
     private bool useWebcamInEditor = false;
 
-    private bool captureRequested = false;
+    private volatile bool captureRequested = false;
+    public bool IsCaptureRequested => captureRequested;
 
     public int FrameVersion { get; private set; }
+    private FrameGeometry frameGeometry;
+
+    public bool TryGetFrameGeometry(out FrameGeometry geometry)
+    {
+        geometry = frameGeometry;
+        return captureRequested && geometry.IsValid;
+    }
+
+    // A snapshot of the pose and calibrated pixel rays for one uploaded frame.
+    public readonly struct FrameGeometry
+    {
+        internal const int RayColumns = 33;
+        internal const int RayRows = 19;
+
+        private readonly Vector2[] rays;
+        private readonly int width;
+        private readonly int height;
+        public int FrameVersion { get; }
+        public Matrix4x4 CameraToWorld { get; }
+        internal bool IsValid => rays != null;
+
+        internal FrameGeometry(int frameVersion, Matrix4x4 cameraToWorld, Vector2[] rays, int width, int height)
+        {
+            FrameVersion = frameVersion;
+            CameraToWorld = cameraToWorld;
+            this.rays = rays;
+            this.width = width;
+            this.height = height;
+        }
+
+        // UVs use the uploaded texture's bottom-left origin. Interpolate the
+        // calibration samples so this lookup stays independent of WinRT.
+        public Ray GetWorldRay(Vector2 uv)
+        {
+            // Normalized texture coordinates address pixel centers at (n + 0.5) / size.
+            float x = Mathf.Clamp01((uv.x * width - 0.5f) / (width - 1)) * (RayColumns - 1);
+            float y = Mathf.Clamp01((uv.y * height - 0.5f) / (height - 1)) * (RayRows - 1);
+            int col = Mathf.Min((int)x, RayColumns - 2);
+            int row = Mathf.Min((int)y, RayRows - 2);
+            int lower = row * RayColumns + col;
+            int upper = lower + RayColumns;
+            Vector2 bottom = Vector2.Lerp(rays[lower], rays[lower + 1], x - col);
+            Vector2 top = Vector2.Lerp(rays[upper], rays[upper + 1], x - col);
+            Vector2 point = Vector2.Lerp(bottom, top, y - row);
+
+            Vector3 origin = CameraToWorld.MultiplyPoint3x4(Vector3.zero);
+            Vector3 direction = CameraToWorld.MultiplyVector(new Vector3(point.x, point.y, 1f));
+            return new Ray(origin, direction);
+        }
+    }
 
     #if ENABLE_WINMD_SUPPORT
         // HoloLens camera capture components
@@ -68,7 +123,15 @@ public class SensorCapture : MonoBehaviour
         private int frameWidth;
         private int frameHeight;
         private bool hasNewFrame = false;
+        private SpatialCoordinateSystem frameCoordinates;
+        private CameraIntrinsics frameIntrinsics;
         private Texture2D uploadTexture;
+
+        private readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
+        private XRInputSubsystem inputSubsystem;
+        private SpatialCoordinateSystem sceneCoordinates;
+        private CameraIntrinsics cachedIntrinsics;
+        private Vector2[] cachedRays;
     #else
         private WebCamTexture webcam;
     #endif
@@ -123,7 +186,8 @@ public class SensorCapture : MonoBehaviour
                 Volatile.Read(ref statusMessage) +
                 "\nValid Frames: " + Volatile.Read(ref frameCount) +
                 "\nNull Frames: " + Volatile.Read(ref nullFrameCount) +
-                "\nSoftwareBitmaps: " + Volatile.Read(ref bitmapCount);
+                "\nSoftwareBitmaps: " + Volatile.Read(ref bitmapCount) +
+                "\nSpatial pose: " + (frameGeometry.IsValid ? "Available" : "Unavailable");
         #else
             cameraStatus.text = Volatile.Read(ref statusMessage);
         #endif
@@ -133,9 +197,11 @@ public class SensorCapture : MonoBehaviour
     private void UploadLatestFrame()
     {
         #if ENABLE_WINMD_SUPPORT
+            SpatialCoordinateSystem coordinates;
+            CameraIntrinsics intrinsics;
             lock(frameLock)
             {
-                if(!hasNewFrame)
+                if(!captureRequested || !hasNewFrame)
                     return;
 
                 EnsureFrameTexture(frameWidth, frameHeight);
@@ -147,6 +213,8 @@ public class SensorCapture : MonoBehaviour
                 }
 
                 uploadTexture.LoadRawTextureData(frameBuffer);
+                coordinates = frameCoordinates;
+                intrinsics = frameIntrinsics;
                 hasNewFrame = false;
             }
 
@@ -155,6 +223,7 @@ public class SensorCapture : MonoBehaviour
 
             Graphics.Blit(uploadTexture, frameTexture, new Vector2(1f, -1f), new Vector2(0f,1f));
             FrameVersion++;
+            frameGeometry = LocateFrame(coordinates, intrinsics, uploadTexture.width, uploadTexture.height);
         #else
             if(webcam == null || !webcam.isPlaying || !webcam.didUpdateThisFrame)
                 return;
@@ -211,6 +280,18 @@ public class SensorCapture : MonoBehaviour
             {
                 captureRequested = requested;
             }
+
+            if(!requested)
+            {
+                lock(frameLock)
+                {
+                    hasNewFrame = false;
+                    frameCoordinates = null;
+                    frameIntrinsics = null;
+                }
+                frameGeometry = default;
+            }
+
             ApplyCaptureState();
         #else
             captureRequested = requested;
@@ -224,6 +305,121 @@ public class SensorCapture : MonoBehaviour
 
     // Initialize the live camera and display its status
 #if ENABLE_WINMD_SUPPORT
+    private FrameGeometry LocateFrame(SpatialCoordinateSystem coordinates, CameraIntrinsics intrinsics, int width, int height)
+    {
+        if(coordinates == null || intrinsics == null)
+            return default;
+
+        try
+        {
+            if(width < 2 || height < 2 || intrinsics.ImageWidth != (uint)width || intrinsics.ImageHeight != (uint)height)
+                return default;
+
+            SpatialCoordinateSystem scene = GetSceneCoordinates();
+            if(scene == null)
+                return default;
+
+            var transform = coordinates.TryGetTransformTo(scene);
+            if(!transform.HasValue)
+                return default;
+
+            // Transpose WinRT's row-vector matrix for Unity. Flip Z in both
+            // spaces to convert from right-handed camera and scene axes.
+            var m = transform.Value;
+            var cameraToWorld = new Matrix4x4(
+                new Vector4(m.M11, m.M12, -m.M13, m.M14),
+                new Vector4(m.M21, m.M22, -m.M23, m.M24),
+                new Vector4(-m.M31, -m.M32, m.M33, -m.M34),
+                new Vector4(m.M41, m.M42, -m.M43, m.M44));
+
+            return new FrameGeometry(FrameVersion, cameraToWorld, GetCalibratedRays(intrinsics, width, height), width, height);
+        }
+        catch(System.Runtime.InteropServices.COMException)
+        {
+            // Tracking can disappear temporarily. The 2D camera still works.
+            sceneCoordinates = null;
+            return default;
+        }
+    }
+
+    private SpatialCoordinateSystem GetSceneCoordinates()
+    {
+        if(inputSubsystem != null && inputSubsystem.running && sceneCoordinates != null)
+            return sceneCoordinates;
+
+        if(inputSubsystem == null || !inputSubsystem.running)
+        {
+            if(inputSubsystem != null)
+                inputSubsystem.trackingOriginUpdated -= OnTrackingOriginUpdated;
+
+            inputSubsystem = null;
+            sceneCoordinates = null;
+            SubsystemManager.GetInstances(inputSubsystems);
+            foreach(var subsystem in inputSubsystems)
+            {
+                if(!subsystem.running)
+                    continue;
+
+                inputSubsystem = subsystem;
+                inputSubsystem.trackingOriginUpdated += OnTrackingOriginUpdated;
+                break;
+            }
+        }
+
+        sceneCoordinates = PerceptionInterop.GetSceneCoordinateSystem(Pose.identity) as SpatialCoordinateSystem;
+        return sceneCoordinates;
+    }
+
+    private void OnTrackingOriginUpdated(XRInputSubsystem subsystem)
+    {
+        sceneCoordinates = null;
+        frameGeometry = default;
+    }
+
+    private Vector2[] GetCalibratedRays(CameraIntrinsics intrinsics, int width, int height)
+    {
+        if(cachedIntrinsics != null &&
+            cachedIntrinsics.ImageWidth == (uint)width &&
+            cachedIntrinsics.ImageHeight == (uint)height &&
+            cachedIntrinsics.FocalLength == intrinsics.FocalLength &&
+            cachedIntrinsics.PrincipalPoint == intrinsics.PrincipalPoint &&
+            cachedIntrinsics.RadialDistortion == intrinsics.RadialDistortion &&
+            cachedIntrinsics.TangentialDistortion == intrinsics.TangentialDistortion)
+            return cachedRays;
+
+        int count = FrameGeometry.RayColumns * FrameGeometry.RayRows;
+        var pixels = new Windows.Foundation.Point[count];
+        var unprojected = new System.Numerics.Vector2[count];
+        for(int row = 0; row < FrameGeometry.RayRows; row++)
+        {
+            double v = row / (double)(FrameGeometry.RayRows - 1);
+            for(int col = 0; col < FrameGeometry.RayColumns; col++)
+            {
+                double u = col / (double)(FrameGeometry.RayColumns - 1);
+                // The texture uses a bottom-left origin after the upload flip;
+                // the native camera calibration uses a top-left origin.
+                pixels[row * FrameGeometry.RayColumns + col] = new Windows.Foundation.Point(
+                    u * (width - 1),
+                    (1.0 - v) * (height - 1));
+            }
+        }
+
+        intrinsics.UnprojectPixelsAtUnitDepth(pixels, unprojected);
+        var rays = new Vector2[count];
+        for(int i = 0; i < count; i++)
+        {
+            var ray = unprojected[i];
+            if(float.IsNaN(ray.X) || float.IsInfinity(ray.X) || float.IsNaN(ray.Y) || float.IsInfinity(ray.Y))
+                return null;
+
+            rays[i] = new Vector2(ray.X, ray.Y);
+        }
+
+        cachedIntrinsics = intrinsics;
+        cachedRays = rays;
+        return rays;
+    }
+
     private void InitializeCamera()
     {
 
@@ -610,9 +806,24 @@ public class SensorCapture : MonoBehaviour
                     );
                 }
 
-                // Copy the pixels for Update() to upload to the GPU
+                SpatialCoordinateSystem coordinates = null;
+                CameraIntrinsics intrinsics = null;
+                try
+                {
+                    coordinates = frame.CoordinateSystem;
+                    intrinsics = videoFrame.CameraIntrinsics;
+                }
+                catch(System.Runtime.InteropServices.COMException)
+                {
+                    // A frame without tracking metadata is still usable for preview.
+                }
+
+                // The pixels and their tracking metadata must be replaced together.
                 lock(frameLock)
                 {
+                    if(!captureRequested)
+                        return;
+
                     int size = bitmap.PixelWidth * bitmap.PixelHeight * 4;
 
                     if(frameBuffer == null || frameBuffer.Length != size)
@@ -621,6 +832,8 @@ public class SensorCapture : MonoBehaviour
                     bitmap.CopyToBuffer(frameBuffer.AsBuffer());
                     frameWidth = bitmap.PixelWidth;
                     frameHeight = bitmap.PixelHeight;
+                    frameCoordinates = coordinates;
+                    frameIntrinsics = intrinsics;
                     hasNewFrame = true;
                 }
             }
@@ -634,6 +847,9 @@ public class SensorCapture : MonoBehaviour
     void OnDestroy()
     {
         #if ENABLE_WINMD_SUPPORT
+            if(inputSubsystem != null)
+                inputSubsystem.trackingOriginUpdated -= OnTrackingOriginUpdated;
+
             MediaCapture captureToDispose = null;
             MediaFrameReader readerToDispose = null;
 
